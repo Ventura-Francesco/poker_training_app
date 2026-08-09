@@ -1,0 +1,158 @@
+{% extends "base.html" %}
+{% block title %}Analytics{% endblock %}
+
+{% block content %}
+<h2 style="margin-bottom:1rem">Your Analytics</h2>
+
+<!-- Session selector -->
+<form method="GET" class="card-box" style="max-width:520px; margin-bottom:1.5rem; padding:1rem">
+  <div class="form-group" style="margin-bottom:0">
+    <label>Analyze session</label>
+    <select name="session" onchange="this.form.submit()" style="min-width:280px">
+      <option value="all" {% if selected_session == 'all' %}selected{% endif %}>All sessions (overall)</option>
+      {% for s in sessions %}
+      <option value="{{ s.id }}" {% if selected_session == (s.id | string) %}selected{% endif %}>
+        {{ s.name or ('Session #' ~ s.id) }} — {{ s.hands_count }} hands ({{ '%+.1f' % s.net_bb }} BB)
+      </option>
+      {% endfor %}
+    </select>
+    <noscript><button type="submit" class="btn btn-primary" style="margin-left:0.5rem">Load</button></noscript>
+  </div>
+</form>
+
+<!-- KPI Cards -->
+<div class="kpi-grid">
+  <div class="kpi-card">
+    <div class="kpi-label">Hands Played</div>
+    <div class="kpi-value">{{ kpis.hands_played }}</div>
+    <div class="kpi-baseline">&nbsp;</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">VPIP</div>
+    <div class="kpi-value">{{ kpis.vpip }}%</div>
+    <div class="kpi-baseline">GTO ≈ {{ gto_baseline.vpip }}%</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">PFR</div>
+    <div class="kpi-value">{{ kpis.pfr }}%</div>
+    <div class="kpi-baseline">GTO ≈ {{ gto_baseline.pfr }}%</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">Aggression Factor</div>
+    <div class="kpi-value">{{ kpis.aggression_factor }}</div>
+    <div class="kpi-baseline">GTO ≈ {{ gto_baseline.aggression_factor }}</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">EV Lost vs Solver</div>
+    <div class="kpi-value" style="color:{% if kpis.ev_lost_per_hand < 0 %}#c0392b{% else %}#27ae60{% endif %}">
+      {{ kpis.ev_lost_per_hand }} BB/h
+    </div>
+    <div class="kpi-baseline">Total: {{ kpis.total_ev_lost }} BB</div>
+  </div>
+</div>
+
+{% if kpis.hands_played > 0 %}
+
+<!-- Comparison chart -->
+<div class="card-box" style="margin-bottom:1.5rem">
+  <h3 style="margin-bottom:1rem">Your Stats vs GTO Baseline</h3>
+  <canvas id="comparison-chart" height="100"></canvas>
+</div>
+
+<!-- EV over time -->
+<div class="card-box" style="margin-bottom:1.5rem">
+  <h3 style="margin-bottom:1rem">Cumulative EV Over Time</h3>
+  <canvas id="ev-chart" height="120"></canvas>
+</div>
+
+<!-- Recent hands table -->
+<div class="card-box">
+  <h3 style="margin-bottom:1rem">Recent Hands</h3>
+  <table class="data-table">
+    <thead>
+      <tr>
+        <th>#</th><th>Position</th><th>Cards</th><th>Board</th><th>Result (BB)</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for h in hands %}
+      <tr>
+        <td>{{ h.id }}</td>
+        <td>{{ h.position }}</td>
+        <td><code>{{ h.cards }}</code></td>
+        <td><code>{{ h.board or '—' }}</code></td>
+        <td class="{% if h.pot_won > 0 %}win{% elif h.pot_won < 0 %}lose{% endif %}">
+          {% if h.pot_won > 0 %}+{% endif %}{{ '%.1f' % h.pot_won }}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<script>
+// Comparison bar chart
+const cmpCtx = document.getElementById('comparison-chart').getContext('2d');
+new Chart(cmpCtx, {
+  type: 'bar',
+  data: {
+    labels: ['VPIP (%)', 'PFR (%)', 'Aggression Factor'],
+    datasets: [
+      {
+        label: 'You',
+        data: [{{ kpis.vpip }}, {{ kpis.pfr }}, {{ kpis.aggression_factor }}],
+        backgroundColor: '#e2b96a',
+      },
+      {
+        label: 'GTO Baseline',
+        data: [{{ gto_baseline.vpip }}, {{ gto_baseline.pfr }}, {{ gto_baseline.aggression_factor }}],
+        backgroundColor: '#3498db',
+      }
+    ]
+  },
+  options: {
+    responsive: true,
+    plugins: { legend: { labels: { color: '#e0e0e0' } } },
+    scales: {
+      x: { ticks: { color: '#a0a0c0' }, grid: { color: '#2a3a4a' } },
+      y: { ticks: { color: '#a0a0c0' }, grid: { color: '#2a3a4a' } }
+    }
+  }
+});
+
+// EV over time line chart
+const evData = {{ ev_chart | safe }};
+const evCtx = document.getElementById('ev-chart').getContext('2d');
+new Chart(evCtx, {
+  type: 'line',
+  data: {
+    labels: evData.map(d => d.hand),
+    datasets: [{
+      label: 'Cumulative EV (BB)',
+      data: evData.map(d => d.cumulative_ev),
+      borderColor: '#27ae60',
+      backgroundColor: 'rgba(39,174,96,0.1)',
+      fill: true,
+      tension: 0.3,
+      pointRadius: 2,
+    }]
+  },
+  options: {
+    responsive: true,
+    plugins: { legend: { labels: { color: '#e0e0e0' } } },
+    scales: {
+      x: { ticks: { color: '#a0a0c0' }, grid: { color: '#2a3a4a' } },
+      y: { ticks: { color: '#a0a0c0' }, grid: { color: '#2a3a4a' } }
+    }
+  }
+});
+</script>
+
+{% else %}
+<div class="card-box" style="text-align:center; padding:3rem; color:#a0a0c0">
+  <p>No hands played yet.</p>
+  <a href="/practice" class="btn btn-primary" style="display:inline-block; margin-top:1rem">Go to Practice →</a>
+</div>
+{% endif %}
+
+{% endblock %}

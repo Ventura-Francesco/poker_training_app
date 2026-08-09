@@ -1,0 +1,273 @@
+{% extends "base.html" %}
+{% block title %}Practice{% endblock %}
+
+{% block content %}
+<h2 style="margin-bottom:1.5rem">Practice Mode</h2>
+
+{% macro setup_form(deal_label) %}
+  <form method="POST" action="/practice/new">
+    <div class="form-row">
+      <div class="form-group">
+        <label>Players</label>
+        <select name="n_players">
+          <option value="2">2-handed</option>
+          <option value="3">3-handed</option>
+          <option value="4">4-handed</option>
+          <option value="5">5-handed</option>
+          <option value="6" selected>6-max</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Starting stack (BB)</label>
+        <input type="number" name="stack" value="100" min="20" max="500" style="width:90px">
+      </div>
+    </div>
+
+    <div style="margin-bottom:1rem">
+      <label style="display:block; margin-bottom:0.5rem">Bot types (seats 2–6)</label>
+      <div style="display:flex; gap:0.5rem; flex-wrap:wrap">
+        {% for i in range(1, 6) %}
+        <select name="bot_{{ i }}" style="min-width:90px">
+          {% for bt in bot_options %}
+          <option value="{{ bt }}">{{ bt }}</option>
+          {% endfor %}
+        </select>
+        {% endfor %}
+      </div>
+    </div>
+
+    <button type="submit" class="btn btn-primary">{{ deal_label }}</button>
+  </form>
+{% endmacro %}
+
+{% macro sessions_list() %}
+  {% if sessions %}
+  <div class="card-box" style="max-width:680px; margin-top:1.25rem">
+    <h3 style="margin-bottom:1rem">Continue a previous session</h3>
+    <table class="data-table">
+      <thead>
+        <tr><th>Session</th><th>Hands</th><th>Net BB</th><th>Last played</th><th></th></tr>
+      </thead>
+      <tbody>
+        {% for s in sessions %}
+        <tr>
+          <td>{{ s.name or ('Session #' ~ s.id) }}
+            {% if s.id == current_sid %}<span style="color:#e2b96a">(current)</span>{% endif %}</td>
+          <td>{{ s.hands_count }}</td>
+          <td class="{% if s.net_bb > 0 %}win{% elif s.net_bb < 0 %}lose{% endif %}">{{ '%+.1f' % s.net_bb }}</td>
+          <td style="color:#a0a0c0; font-size:0.82rem">{{ s.updated_at }}</td>
+          <td>
+            <div style="display:flex; gap:0.4rem">
+              <form method="POST" action="/practice/resume/{{ s.id }}">
+                <button type="submit" class="btn btn-success" style="padding:4px 10px">Continue</button>
+              </form>
+              <form method="POST" action="/practice/delete/{{ s.id }}"
+                    onsubmit="return confirm('Delete this session and its hand history?')">
+                <button type="submit" class="btn btn-danger" style="padding:4px 10px">Delete</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+{% endmacro %}
+
+{% macro session_bar() %}
+  {% set cur = (sessions | selectattr('id', 'equalto', current_sid) | first) if current_sid else None %}
+  <div style="display:flex; align-items:center; gap:0.75rem; margin-bottom:1rem; flex-wrap:wrap">
+    <span style="color:#a0c0e0">
+      {% if cur %}{{ cur.name or ('Session #' ~ cur.id) }} · {{ cur.hands_count }} hands · <span class="{% if cur.net_bb > 0 %}win{% elif cur.net_bb < 0 %}lose{% endif %}">{{ '%+.1f' % cur.net_bb }} BB</span>{% else %}Current session{% endif %}
+    </span>
+    <form method="POST" action="/practice/menu" style="margin-left:auto">
+      <button type="submit" class="btn btn-secondary" style="padding:4px 10px">☰ Sessions</button>
+    </form>
+    <a href="{{ url_for('solver_page') }}?from_practice=1" class="btn btn-secondary" style="padding:4px 10px">Analyze in Solver ↗</a>
+  </div>
+{% endmacro %}
+
+{% if state and state.is_complete %}
+<!-- ── Hand over — continue the same session ── -->
+{{ session_bar() }}
+<div class="card-box" style="max-width:520px">
+  <h3 style="margin-bottom:1rem">
+    Hand over — {{ state.winner }} wins {{ '%.1f' % state.pot }} BB
+    <span style="font-size:0.9rem; color:#a0a0c0; margin-left:0.5rem">Board: {{ state.board | join(' ') }}</span>
+  </h3>
+
+  <div class="log-box" style="height:120px; margin-bottom:1rem">
+    {% for msg in state.messages[-8:] %}
+      <p class="{% if '---' in msg %}street-header{% elif 'wins' in msg %}highlight{% endif %}">{{ msg }}</p>
+    {% endfor %}
+  </div>
+
+  <form method="POST" action="/practice/next" style="margin-bottom:1rem">
+    <button type="submit" class="btn btn-primary">Next hand ▶</button>
+    <span style="margin-left:0.75rem; color:#a0a0c0; font-size:0.85rem">Button moves — you play the next position.</span>
+  </form>
+
+  <details>
+    <summary style="cursor:pointer; color:#a0a0c0; font-size:0.9rem">Start a new session (reset stacks &amp; button)</summary>
+    <div style="margin-top:1rem">
+      {{ setup_form('Deal Cards ▶') }}
+    </div>
+  </details>
+</div>
+
+{% elif not state %}
+<!-- ── Session chooser: start new or continue previous ── -->
+<div class="card-box" style="max-width:520px">
+  <h3 style="margin-bottom:1rem">Start a new session</h3>
+  <p style="color:#a0a0c0; font-size:0.9rem; margin-bottom:1rem">
+    Or continue one of your saved sessions below — it resumes from the same
+    stacks, positions and bots, keeping its hand history.
+  </p>
+  {{ setup_form('Deal Cards ▶') }}
+</div>
+{{ sessions_list() }}
+
+{% else %}
+<!-- ── Active Hand ── -->
+{{ session_bar() }}
+<div class="game-layout">
+
+  <!-- Left: felt + hero action -->
+  <div>
+    <div class="felt">
+      <!-- Top bots -->
+      <div class="players-ring">
+        {% for p in state.players %}
+        {% if not p.is_human %}
+        <div class="player-slot
+          {% if not p.is_active %}folded{% endif %}
+          {% if loop.index0 == state.action_on %}active-player{% endif %}">
+          <div class="p-name">{{ p.name }}</div>
+          <div class="p-stack">{{ '%.1f' % p.stack }} BB</div>
+          {% if p.current_bet > 0 %}
+            <div class="p-bet">bet: {{ '%.1f' % p.current_bet }}</div>
+          {% endif %}
+          <div style="margin-top:4px">
+            {% for c in p.hole_cards %}
+              <span class="playing-card hidden"></span>
+            {% endfor %}
+          </div>
+        </div>
+        {% endif %}
+        {% endfor %}
+      </div>
+
+      <!-- Board + pot -->
+      <div class="pot-display">Pot: {{ '%.1f' % state.pot }} BB</div>
+      <div class="board-cards">
+        {% if state.board %}
+          {% for c in state.board %}
+            {% set rank = c[0] %}
+            {% set suit = c[1] %}
+            {% set is_red = suit in ['h','d'] %}
+            <div class="playing-card {% if is_red %}red{% endif %}">
+              {{ rank }}{% if suit == 'h' %}♥{% elif suit == 'd' %}♦{% elif suit == 'c' %}♣{% else %}♠{% endif %}
+            </div>
+          {% endfor %}
+        {% else %}
+          <span style="color:rgba(255,255,255,0.3); font-size:0.9rem">Preflop — no board yet</span>
+        {% endif %}
+      </div>
+
+      <!-- Street badge -->
+      <div style="font-size:0.8rem; color:#a0c0a0; text-transform:uppercase; letter-spacing:0.1em">
+        {{ state.street }}
+      </div>
+    </div>
+
+    <!-- Hero area -->
+    {% set hero = state.players | selectattr('is_human') | first %}
+    <div class="hero-area" style="margin-top:1rem">
+      <div class="hero-label">Your hand ({{ hero.position }}) — Stack: {{ '%.1f' % hero.stack }} BB</div>
+      <div style="display:flex; gap:4px">
+        {% for c in hero.hole_cards %}
+          {% set rank = c[0] %}
+          {% set suit = c[1] %}
+          {% set is_red = suit in ['h','d'] %}
+          <div class="playing-card {% if is_red %}red{% endif %}">
+            {{ rank }}{% if suit == 'h' %}♥{% elif suit == 'd' %}♦{% elif suit == 'c' %}♣{% else %}♠{% endif %}
+          </div>
+        {% endfor %}
+      </div>
+      {% if hero.current_bet > 0 %}
+        <div style="font-size:0.85rem; color:#e2b96a">Your bet: {{ '%.1f' % hero.current_bet }} BB</div>
+      {% endif %}
+    </div>
+
+    <!-- Action buttons (only show when it's hero's turn) -->
+    {% set active_idx = state.action_on %}
+    {% if state.players[active_idx].is_human %}
+    <div class="action-panel" style="margin-top:1rem">
+      <form method="POST" action="/practice/action" style="display:contents">
+        <input type="hidden" name="action" id="action-input" value="fold">
+        <input type="hidden" name="amount" id="amount-input" value="0">
+
+        <button type="submit" formnovalidate class="btn btn-danger"
+          onclick="setAction('fold',0)">Fold</button>
+
+        {% if state.current_bet == hero.current_bet %}
+        <button type="submit" formnovalidate class="btn btn-secondary"
+          onclick="setAction('check',0)">Check</button>
+        {% else %}
+        <button type="submit" formnovalidate class="btn btn-secondary"
+          onclick="setAction('call',0)">Call {{ '%.1f' % (state.current_bet - hero.current_bet) }}</button>
+        {% endif %}
+
+        <div class="raise-group">
+          <input type="number" id="raise-val"
+            min="{{ '%.1f' % (state.current_bet * 2) }}"
+            max="{{ '%.1f' % hero.stack }}"
+            value="{{ '%.1f' % [state.current_bet * 2.5, hero.stack] | min }}"
+            step="0.1" style="width:80px">
+          <span style="color:#a0a0c0; font-size:0.85rem">BB</span>
+          <button type="submit" class="btn btn-success"
+            onclick="setRaise()">Raise / Bet</button>
+        </div>
+      </form>
+    </div>
+    {% else %}
+    <p style="margin-top:1rem; color:#a0a0c0; font-style:italic">Waiting for bots… <a href="{{ url_for('practice_page') }}" style="color:#e2b96a">Refresh</a></p>
+    {% endif %}
+  </div>
+
+  <!-- Right: action log -->
+  <div>
+    <div class="card-box" style="padding:1rem">
+      <h4 style="margin-bottom:0.75rem; color:#a0c0e0">Action Log</h4>
+      <div class="log-box">
+        {% for msg in state.messages %}
+          <p class="{% if '---' in msg %}street-header{% elif 'wins' in msg %}highlight{% endif %}">{{ msg }}</p>
+        {% endfor %}
+      </div>
+    </div>
+
+    <form method="POST" action="/practice/new" style="margin-top:0.75rem">
+      <input type="hidden" name="n_players" value="{{ state.n_players }}">
+      <input type="hidden" name="stack" value="100">
+      {% for i in range(1, state.n_players) %}
+        <input type="hidden" name="bot_{{ i }}" value="{{ state.players[i].bot_type or 'gto' }}">
+      {% endfor %}
+      <button type="submit" class="btn btn-secondary" style="width:100%">New session</button>
+    </form>
+  </div>
+
+</div>
+{% endif %}
+
+<script>
+function setAction(action, amount) {
+  document.getElementById('action-input').value = action;
+  document.getElementById('amount-input').value = amount;
+}
+function setRaise() {
+  document.getElementById('action-input').value = 'raise';
+  document.getElementById('amount-input').value = document.getElementById('raise-val').value;
+}
+</script>
+{% endblock %}

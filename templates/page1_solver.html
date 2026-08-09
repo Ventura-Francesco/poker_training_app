@@ -1,0 +1,174 @@
+{% extends "base.html" %}
+{% block title %}Solver{% endblock %}
+
+{% block content %}
+<h2 style="margin-bottom:1.5rem">Situation Analyzer</h2>
+
+<div class="card-box">
+  <form method="POST">
+    <div class="form-row">
+      <div class="form-group">
+        <label>Street</label>
+        <select name="street" id="street-sel" onchange="toggleBoard()">
+          <option value="preflop"  {% if form.get('street','preflop')=='preflop'  %}selected{% endif %}>Preflop</option>
+          <option value="flop"     {% if form.get('street')=='flop'     %}selected{% endif %}>Flop</option>
+          <option value="turn"     {% if form.get('street')=='turn'     %}selected{% endif %}>Turn</option>
+          <option value="river"    {% if form.get('street')=='river'    %}selected{% endif %}>River</option>
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label>My Position</label>
+        <select name="position">
+          {% for pos in positions %}
+          <option value="{{ pos }}" {% if form.get('position','BTN')==pos %}selected{% endif %}>{{ pos }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label>Situation</label>
+        <select name="situation">
+          <option value="open"         {% if form.get('situation','open')=='open'         %}selected{% endif %}>First to act (open)</option>
+          <option value="facing_raise" {% if form.get('situation')=='facing_raise'         %}selected{% endif %}>Facing a raise</option>
+          <option value="bb_vs_raise"  {% if form.get('situation')=='bb_vs_raise'          %}selected{% endif %}>BB vs raise</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="form-row">
+      <div class="form-group">
+        <label>Card 1</label>
+        <div style="display:flex;gap:4px">
+          <select name="rank1" id="rank1">
+            {% for r in ranks %}<option value="{{ r }}" {% if form.get('rank1','')==r or (form.get('card1','')[0:1]==r) %}selected{% endif %}>{{ r }}</option>{% endfor %}
+          </select>
+          <select name="suit1" id="suit1">
+            <option value="h" {% if form.get('suit1','h')=='h' or (form.get('card1','')[1:2]=='h') %}selected{% endif %}>♥</option>
+            <option value="d" {% if form.get('suit1','h')=='d' or (form.get('card1','')[1:2]=='d') %}selected{% endif %}>♦</option>
+            <option value="c" {% if form.get('suit1','h')=='c' or (form.get('card1','')[1:2]=='c') %}selected{% endif %}>♣</option>
+            <option value="s" {% if form.get('suit1','h')=='s' or (form.get('card1','')[1:2]=='s') %}selected{% endif %}>♠</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label>Card 2</label>
+        <div style="display:flex;gap:4px">
+          <select name="rank2" id="rank2">
+            {% for r in ranks %}<option value="{{ r }}" {% if form.get('rank2','')==r or (form.get('card2','')[0:1]==r) %}selected{% endif %}>{{ r }}</option>{% endfor %}
+          </select>
+          <select name="suit2" id="suit2">
+            <option value="d" {% if form.get('suit2','d')=='d' or (form.get('card2','')[1:2]=='d') %}selected{% endif %}>♦</option>
+            <option value="h" {% if form.get('suit2','d')=='h' or (form.get('card2','')[1:2]=='h') %}selected{% endif %}>♥</option>
+            <option value="c" {% if form.get('suit2','d')=='c' or (form.get('card2','')[1:2]=='c') %}selected{% endif %}>♣</option>
+            <option value="s" {% if form.get('suit2','d')=='s' or (form.get('card2','')[1:2]=='s') %}selected{% endif %}>♠</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="form-group" id="pot-odds-group" style="display:none">
+        <label>Pot odds (%)</label>
+        <input type="number" name="pot_odds" min="0" max="100" value="{{ form.get('pot_odds', '') }}" placeholder="e.g. 28">
+      </div>
+    </div>
+
+    <div id="board-section" style="display:none; margin-bottom:1rem;">
+      <div class="form-group">
+        <label>Board cards (space-separated, e.g. <code>As Kd 7h</code>)</label>
+        <input type="text" name="board" value="{{ form.get('board','') }}" placeholder="As Kd 7h" style="width:260px">
+      </div>
+    </div>
+
+    <div class="form-group" style="margin-bottom:1rem">
+      <label>Action history so far (one action per line, e.g. <code>UTG raises 2.5</code>, <code>HJ folds</code>)</label>
+      <textarea name="action_history" rows="4" style="width:100%; max-width:420px; font-family:monospace"
+        placeholder="UTG raises 2.5&#10;HJ folds&#10;CO calls">{{ form.get('action_history','') }}</textarea>
+      <div style="color:#a0a0c0; font-size:0.8rem; margin-top:4px">
+        The solver reads the whole line-up of prior actions to tell open vs. facing a raise / 3-bet and give an accurate answer.
+      </div>
+    </div>
+
+    <!-- Hidden inputs built by JS -->
+    <input type="hidden" name="card1" id="card1-hidden">
+    <input type="hidden" name="card2" id="card2-hidden">
+
+    <button type="submit" class="btn btn-primary" onclick="buildCards()">Analyze ▶</button>
+    {% if has_practice_hand %}
+    <a href="{{ url_for('solver_page') }}?from_practice=1" class="btn btn-secondary" style="margin-left:0.5rem">Load current practice hand ↺</a>
+    {% endif %}
+  </form>
+</div>
+
+{% if result %}
+  {% if result.error %}
+    <div class="card-box" style="border-color:#c0392b">
+      <p style="color:#c0392b">Error: {{ result.error }}</p>
+    </div>
+  {% else %}
+  <div class="card-box">
+    <h3 style="margin-bottom:1rem">
+      Result for <strong>{{ result.hand_key }}</strong>
+      {% if result.hand_desc %} — <span style="color:#a0c0e0">{{ result.hand_desc }}</span>{% endif %}
+      {% if result.situation %}<span style="font-size:0.8rem; color:#a0a0c0; margin-left:0.5rem">[{{ result.street }} · {{ result.situation }}]</span>{% endif %}
+    </h3>
+
+    <div class="result-grid">
+      <div class="result-item">
+        <div class="label">Equity</div>
+        <div class="value {% if result.equity >= 50 %}green{% else %}red{% endif %}">{{ result.equity }}%</div>
+      </div>
+
+      {% set rec = result.recommendation %}
+      {% if rec.fold is defined %}
+      <div class="result-item">
+        <div class="label">Fold</div>
+        <div class="value red">{{ (rec.fold * 100) | int }}%</div>
+      </div>
+      {% endif %}
+      {% if rec.call is defined and rec.call > 0 %}
+      <div class="result-item">
+        <div class="label">Call</div>
+        <div class="value blue">{{ (rec.call * 100) | int }}%</div>
+      </div>
+      {% endif %}
+      {% if rec.raise is defined and rec.raise > 0 %}
+      <div class="result-item">
+        <div class="label">Raise{% if rec.raise_size %} ({{ rec.raise_size }} BB){% endif %}</div>
+        <div class="value green">{{ (rec.raise * 100) | int }}%</div>
+      </div>
+      {% endif %}
+      {% if rec['3bet'] is defined and rec['3bet'] > 0 %}
+      <div class="result-item">
+        <div class="label">3-Bet</div>
+        <div class="value green">{{ (rec['3bet'] * 100) | int }}%</div>
+      </div>
+      {% endif %}
+    </div>
+
+    {% if result.advice %}
+    <p style="margin-top:1rem; color:#a0c0e0; font-style:italic">{{ result.advice }}</p>
+    {% endif %}
+  </div>
+  {% endif %}
+{% endif %}
+
+<script>
+function buildCards() {
+  document.getElementById('card1-hidden').value =
+    document.getElementById('rank1').value + document.getElementById('suit1').value;
+  document.getElementById('card2-hidden').value =
+    document.getElementById('rank2').value + document.getElementById('suit2').value;
+}
+
+function toggleBoard() {
+  const street = document.getElementById('street-sel').value;
+  const isPost = street !== 'preflop';
+  document.getElementById('board-section').style.display    = isPost ? 'block' : 'none';
+  document.getElementById('pot-odds-group').style.display   = isPost ? 'flex'  : 'none';
+}
+
+toggleBoard();
+document.getElementById('street-sel').addEventListener('change', toggleBoard);
+</script>
+{% endblock %}
